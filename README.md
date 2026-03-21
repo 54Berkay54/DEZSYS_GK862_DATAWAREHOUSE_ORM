@@ -1,8 +1,7 @@
 # DEZSYS_GK81_WAREHOUSE_ORM
 
-Join GitHub Repo: https://github.com/ThomasMicheler/DEZSYS_GK862_DATAWAREHOUSE_ORM.git
-   
-This lesson introduces the data accessing model in Spring and the basics of Object Relational Mapping (ORM).
+Verfasser: **Berkay Genc**
+Datum: **10.03.2026**
 
 ## Introduction
 
@@ -21,34 +20,167 @@ Create a GITHUB repository for this project and add the link to it in the commen
 *   Gradle 8 or higher  
 *   Java SDK 18 or higher  
      
-## Data Structure - Data Warehouse
+## Wichtige Codeblöcke
+### Grundlagen
+In dieser Phase wurde die Konnektivität zur Datenbank hergestellt und das Prinzip des Object-Relational Mapping (ORM) anhand eines einfachen Beispiels validiert.
+
+**Datenbank-Konfiguration** (`application.properties`)
+``` java
+spring.application.name=demo
+spring.jpa.hibernate.ddl-auto=update
+spring.datasource.url=jdbc:mysql://localhost:3308/database
+spring.datasource.username=root
+spring.datasource.password=password
+spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver
 ```
-<warehouseData>
-    <warehouseID>001</warehouseID>
-    <warehouseName>Linz Bahnhof</warehouseName>
-    <warehouseAddress>Bahnhofsstrasse 27/9</warehouseAddress>
-    <warehousePostalCode>Linz</warehousePostalCode>
-    <warehouseCity>Linz</warehouseCity>
-    <warehouseCountry>Austria</warehouseCountry>
-    <timestamp>2021-09-12 08:52:39.077</timestamp>
-    <productData>
-         <product>
-             <productID>00-443175</productID>
-             <productName>Bio Orangensaft Sonne</productName>
-             <productCategory>Getraenk</productCategory>
-             <productQuantity>2500</productQuantity>
-             <productUnit>Packung 1L</productUnit>
-         </product>
-         <product>
-             <productID>00-871895</productID>
-             <productName>Bio Apfelsaft Gold</productName>
-             <productCategory>Getraenk</productCategory>
-             <productQuantity>3420</productQuantity>
-             <productUnit>Packung 1L</productUnit>
-         </product>
-    </productData>
-</warehouseData>
+**`User.java` (Entity)**
+``` java
+@Entity
+public class User {
+
+	@Id
+	@GeneratedValue(strategy=GenerationType.AUTO)
+	private Integer id;
+
+	private String name;
+
+	private String email;
+	
+	// Getter & Setter Methoden
 ```
+
+**MainController.java (User Management)**
+``` java
+@PostMapping(path="/add") // Map ONLY POST Requests
+	public @ResponseBody String addNewUser (@RequestParam String name, @RequestParam String email) {
+		
+		User n = new User();
+		n.setName(name);
+		n.setEmail(email);
+		userRepository.save(n);
+		return "Saved";
+	}
+```
+
+Die XML-Struktur wurde in ein relationales Modell übersetzt. Hierbei wurde eine @OneToMany Relation zwischen Warehouse und Product gewählt.
+
+**Warehouse.java (Entity)**
+``` java
+@Entity
+public class Warehouse {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+    private String warehouseID; // z.B. "001"
+    private String warehouseName;
+
+    @OneToMany(cascade = CascadeType.ALL, fetch = FetchType.EAGER)
+    @JoinColumn(name = "warehouse_internal_id") 
+    private List<Product> productData;
+    // Getter und Setter...
+}
+```
+
+### Erweiterte Grundlagen
+
+**Repository Erweiterungen & CRUD**
+
+WarehouseRepository.java (Repository)
+``` java
+public interface WarehouseRepository extends CrudRepository<Warehouse, Long> {
+    Optional<Warehouse> findByWarehouseID(String warehouseID);
+}
+```
+
+WarehouseController.java (Update & Filter Logik)
+``` java
+@GetMapping("/{warehouseID}/product/{productID}")
+    public Object getProductFromWarehouse(@PathVariable String warehouseID, @PathVariable String productID) {
+        return warehouseRepository.findByWarehouseID(warehouseID)
+                .map(w -> w.getProductData().stream()
+                        .filter(p -> p.getProductID().equals(productID))
+                        .findFirst()
+                        .orElse(null))
+                .orElse(null);
+    }
+```
+
+**Customer Purchase Model**
+
+Nun wird eine `Purchase`-Entity eingeführt, damit man Verkäufe dokumentieren kann
+
+`Purchase.java` **Entity**
+``` java
+@Entity
+public class Purchase {
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+    private String dateTime;
+    private Integer amount;
+    private String warehouseID;
+
+    @ManyToOne
+    @JoinColumn(name = "warehouse_id")
+    private Warehouse warehouse;
+
+    @ManyToOne
+    @JoinColumn(name = "product_id")
+    private Product product;
+```
+
+### Vertiefung
+
+Nun wird in der `Main.java` ein CommandLineRunner implementiert, der die benötigten Daten generiert
+
+`Main.java` - CommandLineRunner **(Data Seeding)**
+``` java
+@Bean
+public CommandLineRunner demo(PurchaseRepository purchaseRepository, ProductRepository productRepository) {
+    return (args) -> {
+        purchaseRepository.deleteAll();
+        productRepository.deleteAll();
+
+        Product p1 = new Product(); // Beispiel Produkt Erstellung
+        p1.setProductID("P-100");
+        p1.setProductName("Gaming Laptop");
+        productRepository.save(p1);
+
+        for (int i = 0; i < 50; i++) {
+            Purchase purchase = new Purchase();
+            purchase.setAmount((int) (Math.random() * 2) + 1);
+            purchase.setProduct(p1);
+            purchaseRepository.save(purchase);
+        }
+    };
+}
+```
+
+**LLM Integration mit Ollama**
+
+Die Anbindung an das lokale Modell phi3 erfolgt über einen HTTP-POST Request an die Ollama API.
+
+``` java
+@GetMapping
+    public String getForecast() {
+        Iterable<Purchase> purchases = purchaseRepository.findAll();
+        StringBuilder data = new StringBuilder();
+        
+        String prompt = "Du bist ein Verkaufsanalyst. Hier sind Verkaufsdaten der letzten Wochen:\\n"
+                + data.toString().replace("\n", "\\n").replace("\"", "\\\"")
+                + "\\n\\nErstelle eine strukturierte Prognose der Verkaufszahlen fuer die naechsten 3 Monate."
+                + " Gib die Prognose pro Warehouse (001 Linz, 002 Wien) und pro Produktkategorie aus."
+                + " Begruende deine Prognose kurz.";
+
+        String requestBody = "{"
+                + "\"model\": \"llama3\","
+                + "\"prompt\": \"" + prompt + "\","
+                + "\"stream\": false"
+                + "}";
+```
+
+
+
 ## Important Commands. 
 
 *   Use gradle to build the application  
@@ -64,40 +196,33 @@ Create a GITHUB repository for this project and add the link to it in the commen
      `show tables;           // list all of current database   `   
      `create table example;   // create a SQL table with the name "example"   ` 
 
-## Assessment
-
-- Group size: 1 Person.  
-- Result by protocol and delivery meeting (in English). 
-- Requirements **Grundlagen**. 
-    * Answer the questions below about the ORM framework.  
-    * Use the tutorial ["Accessing data with MySQL"](https://spring.io/guides/gs/accessing-data-mysql) 
-    * Implement the MySQL example with the User database 
-    * Create a new user record (eg. curl -X POST "http://localhost:8080/demo/add" -d "name=John" -d "email=john@example.com")
-    * Document each single development step in your protocol and describe the most important code snippets in few sentences. Furthermore, the output of the application and any problems that occur should be documented in submission document.
-    * Customize the data model for the Data Warehouse application (min. 2 entities with 1 relation).  
-    * Insert following records: 2 Data Warehouse records, 10 Product records.  
-    * Document which parts of the program need to be adapted   
-*  Extended Requirements **Erweiterte Grundlagen**
-   *   Find out which methods are available for the CrudRepository to collect data   
-        https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html.    
-   *  Extend the Data Warehouse repository with following functionalities:   
-       * Collect all data of one data warehouse specified by datawarehouseID.  
-       * Collect a single product of a data warehouse specified by datawarehouseID and productID.  
-       * Update a data warehouse using datawarehouseID. 
-   * Document the parts of your project which have to be extend
-   * Extend the data model with data about the customer purchases for a product and warehouse locations (eg. records for sold products like data/time, amount, location/warehouse)
-   * Insert 30 records for sold products
-*  Extended Requirements **Vertiefung**  
-   * Create 250-300 training records (products, purchases)
-   * Connect your application with an LLM (local eg. Ollama, cloud-based eg. Google Gemini) and generate a preview of sales numgers for the all warehouses and products over the coming months.
-
 
 ## Questions
 
-* What is ORM and how is JPA used?  
-* What is the application.properties used for and where must it be stored?  
-* Which annotations are frequently used for entity types? Which key points must be observed?   
-* What methods do you need for CRUD operations?  
+**What is ORM and how is JPA used?**
+
+ORM (Object-Relational Mapping) is just a fancy way of saying "I want my Java objects to map directly to my database tables." Instead of writing a million lines of SQL, you just deal with Java.
+
+JPA (Jakarta Persistence API) is the official "rulebook" or interface for how this should work in Java. It doesn't do the heavy lifting itself—it needs a provider like Hibernate to actually move the data.
+
+**What is the application.properties used for and where must it be stored?**  
+This is your app's config center. You use it to tell Spring Boot:
+- Where the DB is: (The URL, like `jdbc:mysql://localhost:3306/mydb`).
+- Credentials: Username and password.
+- Hibernate behavior: Like `hibernate.ddl-auto=update`, which tells the app to automatically create your tables if they don't exist.
+
+It must be in `src/main/resources`. If you put it anywhere else, Spring won't find it and your app will crash because it won't know how to connect to the database.
+
+**Which annotations are frequently used for entity types? Which key points must be observed?**   
+- `@Entity`: Tells JPA "Hey, make a table for this class."
+- `@Id`: Every table needs a primary key. This marks which field is the ID.
+- `@GeneratedValue`: Usually paired with @Id. It tells the DB to handle the ID numbers for you (like auto-increment).
+- `@Column`: You only need this if you want to rename the column or set a character limit.
+
+**What methods do you need for CRUD operations?**  
+- Create/Update: `save(entity)`
+- Read: `findById(id)` or `findAll()`.
+- Delete: `deleteById(id)`.
 
 ## Links & Further Resources
 
@@ -113,5 +238,3 @@ Create a GITHUB repository for this project and add the link to it in the commen
    https://vicksheet.medium.com/getting-started-with-hibernate-an-introduction-to-the-orm-framework-for-java-applications-fd97af01b7a6
 * Video:   
    https://www.youtube.com/watch?v=NC-1j1grMPI&ab_channel=ManningPublications
-
-FINAL
